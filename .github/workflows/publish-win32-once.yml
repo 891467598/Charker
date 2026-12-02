@@ -1,0 +1,118 @@
+name: Publish approved win32 release
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/publish-win32-once.yml"]
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.repository == '891467598/Charker' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      SOURCE_COMMIT: "cb84f110d2c931441b76b996b0c03500e7563f17"
+      BUILD_RUN: "46935442468"
+      RELEASE_TAG: windows-v0.5.1-win.32
+      SETUP: ANKER-0.5.1-win.32-Setup-x64.exe
+      PORTABLE: ANKER-0.5.1.32-windows-x64.zip
+    steps:
+      - name: Verify the source and build
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" > run.json
+          jq -e --arg sha "$SOURCE_COMMIT" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha == $sha and .head_branch == "main" and .event == "push" and
+            .head_repository.full_name == $repo and .path == ".github/workflows/windows-dotnet.yml" and
+            .status == "completed" and .conclusion == "success"
+          ' run.json >/dev/null
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/windows-dotnet/RELEASE-NOTES.md?ref=$SOURCE_COMMIT" > notes.md
+          test -s notes.md
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name ANKER-windows-x64 --dir assets
+      - name: Validate release files and checksums
+        working-directory: assets
+        run: |
+          set -euo pipefail
+          test -s "$SETUP" && test -s "$PORTABLE"
+          sha256sum "$SETUP" "$PORTABLE" | sort > ../computed.txt
+          tr -d '\r' < SHA256SUMS.txt | sort > ../declared.txt
+          diff -u ../computed.txt ../declared.txt
+          unzip -Z1 "$PORTABLE" > ../portable-files.txt
+          if grep -Ei '(^|/)(ANKER\.pdb|settings(-before-model-filter)?\.json|credentials\.bin|cuktech-tokens\.bin|[^/]*test-results\.(json|txt)|\.git|\.isolated-tests|WebView2)(/|$)' ../portable-files.txt; then
+            echo "Unexpected local state or diagnostic file in portable ZIP"
+            exit 1
+          fi
+          python - "$PORTABLE" <<'PY'
+          import re
+          import sys
+          import zipfile
+          from pathlib import PurePosixPath
+
+          private = re.compile(rb"[a-z]:[\\/]+users[\\/]+[^\\/\s]+[\\/]|codex-remote-attachments|github_pat_[a-z0-9_]{20,}|gh[pousr]_[a-z0-9]{30,}|-----begin (?:rsa |ec |openssh )?private key-----|\b(?:ashe|ashu|ashd|afyd)(?!test)[a-z0-9]{12,14}\b", re.I)
+          mac = re.compile(rb"(?<![0-9a-f:])(?:[0-9a-f]{2}:){5}[0-9a-f]{2}(?![0-9a-f:])", re.I)
+          fixtures = {b"02:00:00:00:00:01", b"aa:bb:cc:dd:ee:01", b"aa:bb:cc:dd:ee:02", b"aa:bb:cc:dd:ee:ff"}
+          files = 0
+          with zipfile.ZipFile(sys.argv[1]) as bundle:
+              for info in bundle.infolist():
+                  name = PurePosixPath(info.filename.replace("\\", "/"))
+                  if name.is_absolute() or ".." in name.parts:
+                      sys.exit("Unexpected archive path")
+                  if info.is_dir():
+                      continue
+                  parts = tuple(p.lower() for p in name.parts)
+                  if parts[0] != "anker":
+                      sys.exit("Unexpected top-level portable folder")
+                  first_party = name.name.lower().startswith("anker.") or (
+                      len(parts) == 3 and parts[1] == "bridge" and name.suffix.lower() in (".json", ".mjs")
+                  ) or (len(parts) >= 3 and parts[1] == "ui" and parts[2] != "vendor")
+                  if first_party:
+                      files += 1
+                      raw = bundle.read(info)
+                      for data in (raw, raw.replace(b"\x00", b"")):
+                          if private.search(data) or any(m.group().lower() not in fixtures for m in mac.finditer(data)):
+                              sys.exit(f"Unexpected private marker in {name}")
+          if files < 15:
+              sys.exit("First-party payload files missing")
+          print(f"Checked {files} first-party payload files")
+          PY
+      - name: Publish the three verified release files
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" |
+            jq -e --arg tag "refs/tags/$RELEASE_TAG" --arg sha "$SOURCE_COMMIT" \
+              'all(.[] | select(.ref == $tag); .object.type == "commit" and .object.sha == $sha)' >/dev/null
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish > existing.json 2>/dev/null; then
+            if ! jq -e --arg sha "$SOURCE_COMMIT" '.isDraft and .targetCommitish == $sha' existing.json >/dev/null; then
+              echo "A published release or a draft targeting another commit already exists."
+              exit 1
+            fi
+          else
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$SOURCE_COMMIT" \
+              --title 'ANKER Windows 0.5.1-win.32' --notes-file notes.md
+          fi
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "assets/$SETUP" "assets/$PORTABLE" assets/SHA256SUMS.txt
+          rid="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$rid" > draft.json
+          python - "$SETUP" "$PORTABLE" <<'PY'
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+
+          draft = json.loads(Path("draft.json").read_text())
+          expected = {}
+          for name in [*sys.argv[1:], "SHA256SUMS.txt"]:
+              with (Path("assets") / name).open("rb") as artifact:
+                  expected[name] = "sha256:" + hashlib.file_digest(artifact, "sha256").hexdigest()
+          received = {asset["name"]: asset["digest"] for asset in draft["assets"]}
+          if not draft["draft"] or draft["prerelease"] or received != expected:
+              sys.exit("Draft assets do not match the three verified files")
+          PY
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
