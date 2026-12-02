@@ -1,10 +1,10 @@
 # ANKER Windows · .NET 定制版
 
-本目录是基于 [qzz0518/Charker v0.5.1](https://github.com/qzz0518/Charker/tree/v0.5.1) 的社区 Windows 移植版，当前版本 **0.5.1-win.31**。它与同仓库保留的上游 `charker-go/`（Go 版）是两个实现，版本号和更新渠道互不混用。本项目与 Anker 无关联，未获其背书。
+本目录是基于 [qzz0518/Charker v0.5.1](https://github.com/qzz0518/Charker/tree/v0.5.1) 的社区 Windows 移植版，当前版本 **0.5.1-win.32**。它与同仓库保留的上游 `charker-go/`（Go 版）是两个实现，版本号和更新渠道互不混用。本项目与 Anker 无关联，未获其背书。
 
 ## 下载和系统要求
 
-在本仓库 [Windows Releases](https://github.com/891467598/Charker/releases/tag/windows-v0.5.1-win.31) 下载 `ANKER-0.5.1-win.31-Setup-x64.exe`，或下载便携 ZIP 后完整解压。
+在本仓库 [Windows Releases](https://github.com/891467598/Charker/releases/tag/windows-v0.5.1-win.32) 下载 `ANKER-0.5.1-win.32-Setup-x64.exe`，或下载便携 ZIP 后完整解压。
 
 - Windows 10 2004 / build 19041 及以上，或 Windows 11，**x64**。
 - 160W 需要可用的低功耗蓝牙适配器；250W 需要网络和已绑定设备的 Anker 账号。

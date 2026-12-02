@@ -48,7 +48,11 @@ function update(){
   e.title=p.name+' · '+(s.charging?(en?'Supplying power':'正在供电'):s.attached?(en?'Connected / idle':'已接入 / 待机'):s.known?(en?'Not connected':'未接入'):(en?'Waiting for device report':'等待设备上报'));
  });stage.dataset.attached=states.map(s=>s.attached?'1':'0').join('');stage.dataset.charging=states.map(s=>s.charging?'1':'0').join('');paintScreen();dirty=true;
 }
-window.addEventListener('charger-telemetry',e=>{latest=e.detail;update();});
+let requestedModel=model,loopRunning=false,initializationAttempted=false;
+function modelVisible(){return window.ankerHostVisible&&!document.hidden&&!!stage.offsetParent;}
+window.addEventListener('charger-telemetry',e=>{latest=e.detail;if(modelVisible()&&renderer)update();});
+window.addEventListener('charger-model',e=>{requestedModel=e.detail;});
+function initializeModel(){
 try{
  renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;stage.appendChild(renderer.domElement);
  scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(32,1,.01,100);controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.enablePan=false;controls.minDistance=2;controls.maxDistance=8;controls.addEventListener('change',()=>dirty=true);
@@ -67,14 +71,35 @@ try{
    camera.up.set(0,1,0);camera.position.set(m==='A2687'?2.6:m==='AD1204U'?2.8:2.7,m==='A2687'?-2.1:m==='AD1204U'?-2.0:2.5,m==='A2687'?4.7:m==='AD1204U'?4.4:4.0);controls.target.set(0,m==='A2687'?-.24:m==='AD1204U'?-.52:-.06,.15);controls.update();stage.querySelector('.model-fallback').style.display='none';stage.dataset.ready=m;dirty=true;update();
   }catch(e){stage.dataset.error=e.message;stage.querySelector('.model-fallback').style.display='flex';console.warn('Model load failed:',e.message);}
  }
- function resize(){const r=stage.getBoundingClientRect();if(!r.width||!r.height)return;renderer.setSize(r.width,r.height);camera.aspect=r.width/r.height;camera.updateProjectionMatrix();dirty=true;}new ResizeObserver(resize).observe(stage);resize();load(model);
- window.addEventListener('charger-model',e=>{if(e.detail!==model)load(e.detail);});
- renderer.setAnimationLoop(now=>{
-  if(!stage.offsetParent||document.hidden){lastFrame=now;return;}const dt=Math.min(.1,(now-lastFrame)/1000);let moving=false;lastFrame=now;
+ function resize(){const r=stage.getBoundingClientRect();if(!r.width||!r.height)return;renderer.setSize(r.width,r.height);camera.aspect=r.width/r.height;camera.updateProjectionMatrix();dirty=true;}new ResizeObserver(resize).observe(stage);resize();load(requestedModel);
+ window.addEventListener('charger-model',()=>{if(modelVisible()&&requestedModel!==model)load(requestedModel);});
+ function frame(now){
+  if(!modelVisible())return;
+  const dt=lastFrame?Math.min(.1,(now-lastFrame)/1000):1/60;
+  let moving=false;lastFrame=now;
   for(const r of rigs){if(Math.abs(r.amount-r.target)>.002){r.amount=reduced.matches?r.target:THREE.MathUtils.damp(r.amount,r.target,17,dt);dirty=true;moving=true;}else r.amount=r.target;r.root.visible=r.amount>.002;r.root.scale.setScalar(Math.max(.001,r.amount));if(r.charging&&r.root.visible&&!reduced.matches){r.flow.forEach((dot,j)=>dot.position.copy(r.curve.getPoint((now*.00024+j/3)%1)));moving=true;}}
   const changed=controls.update();if(changed||dirty||moving){renderer.render(scene,camera);dirty=false;}
- });
+ }
+ function syncLoop(){
+  const visible=modelVisible();
+  if(visible===loopRunning)return;
+  loopRunning=visible;lastFrame=0;
+  stage.dataset.renderLoop=visible?'running':'stopped';
+  if(visible){if(requestedModel!==model)load(requestedModel);else update();dirty=true;}
+  renderer.setAnimationLoop(visible?frame:null);
+ }
+ window.addEventListener('charger-visibility',syncLoop);
+ syncLoop();
 }catch(e){stage.dataset.error=e.message;console.warn('3D unavailable; displaying product image.');}
+}
+function ensureModel(){
+ if(!initializationAttempted&&modelVisible()){
+  initializationAttempted=true;
+  initializeModel();
+ }
+}
+window.addEventListener('charger-visibility',ensureModel);
+ensureModel();
 
 // Inspection hooks used by the isolated native --ui-test driver.
 export function inspectA2345(view){

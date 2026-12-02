@@ -2,18 +2,18 @@
   <img src="windows-dotnet/UI/assets/AppIcon.png" width="112" alt="ANKER Windows icon" />
   <h1>ANKER Windows · Charker .NET</h1>
   <p>监测 Anker Prime 160W / A2687、250W / A2345 与酷态科 10 Ultra 的社区 Windows 桌面应用</p>
-  <p><a href="https://github.com/891467598/Charker/releases/tag/windows-v0.5.1-win.31">下载 Windows 安装包</a> · <a href="windows-dotnet/README.md">完整使用与构建说明</a> · <a href="README_EN.md">English</a></p>
+  <p><a href="https://github.com/891467598/Charker/releases/tag/windows-v0.5.1-win.32">下载 Windows 安装包</a> · <a href="windows-dotnet/README.md">完整使用与构建说明</a> · <a href="README_EN.md">English</a></p>
 </div>
 
 [![Windows .NET build](https://github.com/891467598/Charker/actions/workflows/windows-dotnet.yml/badge.svg)](https://github.com/891467598/Charker/actions/workflows/windows-dotnet.yml)
 [![MIT](https://img.shields.io/badge/code-MIT-blue.svg)](LICENSE)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4.svg)](windows-dotnet/README.md)
 
-这是基于 [qzz0518/Charker](https://github.com/qzz0518/Charker) 的非官方定制 Windows 移植版，当前版本 **0.5.1-win.31**，采用 C#/.NET 8、WPF 与 WebView2。项目与 Anker 无关联，未获其背书。
+这是基于 [qzz0518/Charker](https://github.com/qzz0518/Charker) 的非官方定制 Windows 移植版，当前版本 **0.5.1-win.32**，采用 C#/.NET 8、WPF 与 WebView2。项目与 Anker 无关联，未获其背书。
 
 ## 下载
 
-从 [本仓库 Releases](https://github.com/891467598/Charker/releases/tag/windows-v0.5.1-win.31) 下载 Setup 或便携 ZIP。Setup 内置 .NET、Node.js 和 WebView2 离线运行库，支持 Windows 10 build 19041+ / Windows 11 x64。更新前请先从托盘退出旧版。
+从 [本仓库 Releases](https://github.com/891467598/Charker/releases/tag/windows-v0.5.1-win.32) 下载 Setup 或便携 ZIP。Setup 内置 .NET、Node.js 和 WebView2 离线运行库，支持 Windows 10 build 19041+ / Windows 11 x64。更新前请先从托盘退出旧版。
 
 ## 功能
 

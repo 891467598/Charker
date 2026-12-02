@@ -17,21 +17,26 @@ public static class Program {
 }
 public sealed class MainWindow : Window {
  DesktopWidget? widget;bool initialized;
+ bool webReady, webVisible, testSuspend;
+ bool sessionLocked;
+ int webVisibilityRevision;
+ bool CanShowWeb => IsVisible && WindowState!=WindowState.Minimized && !sessionLocked;
  readonly WebView2 web=new();readonly Controller controller;readonly Forms.NotifyIcon tray;bool exiting;int exitCode;readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};readonly DispatcherTimer updates=new(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(33)};
- public MainWindow(){Title="ANKER · Windows · win.31";Width=1260;Height=840;MinWidth=960;MinHeight=690;WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=System.Windows.Media.Brushes.White;Content=web;
+ public MainWindow(){Title="ANKER · Windows · win.32";Width=1260;Height=840;MinWidth=960;MinHeight=690;WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=System.Windows.Media.Brushes.White;Content=web;
   if(Program.BackgroundStart){Opacity=0;ShowInTaskbar=false;ShowActivated=false;}
   controller=new Controller();controller.Notify=msg=>Dispatcher.BeginInvoke(()=>Post(msg));
   tray=new(){Icon=System.Drawing.SystemIcons.Application,Text="ANKER",Visible=true};try{var p=Path.Combine(AppContext.BaseDirectory,"UI","assets","AppIcon.ico");if(File.Exists(p)){tray.Icon=new System.Drawing.Icon(p);Icon=System.Windows.Media.Imaging.BitmapFrame.Create(new Uri(p));}}catch{}
   var menu=new Forms.ContextMenuStrip();menu.Items.Add("打开 ANKER",null,(_,_)=>Dispatcher.Invoke(Open));menu.Items.Add("退出 / Quit",null,(_,_)=>Dispatcher.Invoke(Exit));tray.ContextMenuStrip=menu;tray.MouseClick+=(_,e)=>{if(e.Button==Forms.MouseButtons.Left)Dispatcher.Invoke(Open);};
   Closing+=(_,e)=>{if(!exiting&&(controller.Prefs.CloseToTray||controller.Prefs.DesktopWidgetEnabled)){e.Cancel=true;Hide();}else{Microsoft.Win32.SystemEvents.SessionSwitch-=SessionSwitch;Microsoft.Win32.SystemEvents.PowerModeChanged-=PowerChanged;timer.Stop();updates.Stop();widget?.Shutdown();widget=null;controller.Dispose();tray.Dispose();System.Windows.Application.Current.Shutdown(exitCode);}};
   Microsoft.Win32.SystemEvents.SessionSwitch+=SessionSwitch;Microsoft.Win32.SystemEvents.PowerModeChanged+=PowerChanged;
-  Loaded+=async(_,_)=>{if(initialized)return;initialized=true;if(Program.BackgroundStart)Hide();await Initialize();};timer.Tick+=(_,_)=>{controller.Tick();widget?.Refresh();string label=controller.TrayLabel();tray.Text=label.Length>63?label[..63]:label;};updates.Tick+=(_,_)=>{controller.PublishPending();SyncWidget();};
+  IsVisibleChanged+=(_,_)=>UpdateWebVisibility();StateChanged+=(_,_)=>UpdateWebVisibility();
+  Loaded+=async(_,_)=>{if(initialized)return;initialized=true;if(Program.BackgroundStart)Hide();await Initialize();};timer.Tick+=(_,_)=>{controller.Tick();widget?.Refresh();string label=controller.TrayLabel();tray.Text=label.Length>63?label[..63]:label;};updates.Tick+=(_,_)=>{controller.PublishPending(webVisible);SyncWidget();};
  }
  void SessionSwitch(object sender,Microsoft.Win32.SessionSwitchEventArgs e){
   Dispatcher.BeginInvoke(()=>{
    if(exiting)return;
-   if(e.Reason is Microsoft.Win32.SessionSwitchReason.SessionLock or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect)controller.CaptureSession();
-   if(e.Reason is Microsoft.Win32.SessionSwitchReason.SessionUnlock or Microsoft.Win32.SessionSwitchReason.ConsoleConnect)RestoreSession();
+   if(e.Reason is Microsoft.Win32.SessionSwitchReason.SessionLock or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect){sessionLocked=true;UpdateWebVisibility();controller.CaptureSession();}
+   if(e.Reason is Microsoft.Win32.SessionSwitchReason.SessionUnlock or Microsoft.Win32.SessionSwitchReason.ConsoleConnect){sessionLocked=false;UpdateWebVisibility();RestoreSession();}
   });
  }
  void PowerChanged(object sender,Microsoft.Win32.PowerModeChangedEventArgs e){
@@ -49,14 +54,57 @@ public sealed class MainWindow : Window {
  }
  void SyncWidget(){if(exiting)return;if(controller.Prefs.DesktopWidgetEnabled){if(widget==null){widget=new DesktopWidget(controller,Open);widget.Show();}if(!widget.IsVisible)widget.Show();if(widget.WindowState==WindowState.Minimized)widget.WindowState=WindowState.Normal;widget.Topmost=controller.Prefs.DesktopWidgetTopmost;widget.RefreshLatest();}else if(widget!=null){widget.Shutdown();widget=null;}}
  void Open(){Opacity=1;ShowInTaskbar=true;ShowActivated=true;Show();if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;Activate();}
+ void UpdateWebVisibility(){
+  if(exiting||!webReady||web.CoreWebView2 is not {} core)return;
+  bool visible=CanShowWeb;
+  int revision=++webVisibilityRevision;
+  webVisible=visible;
+  if(visible){
+   web.Visibility=Visibility.Visible;
+   if(core.IsSuspended)core.Resume();
+   controller.RequestUiSnapshot();
+  }
+  Post(new{type="visibility",visible});
+  if(!visible){
+   web.Visibility=Visibility.Hidden;
+   if(!Program.UiTest||testSuspend)_=SuspendHiddenWeb(core,revision);
+  }
+ }
+ async Task SuspendHiddenWeb(CoreWebView2 core,int revision){
+  // Let the visibility message stop page animations before suspending its scripts.
+  await Task.Delay(150);
+  if(exiting||revision!=webVisibilityRevision||webVisible)return;
+  try{
+   await core.TrySuspendAsync();
+   if(!exiting&&webVisible&&core.IsSuspended)core.Resume();
+  }catch(Exception e) when(e is InvalidOperationException or System.Runtime.InteropServices.COMException){
+   Debug.WriteLine("WebView suspension unavailable: "+e.Message);
+  }
+ }
+ async Task<object> TestWebSuspension(CoreWebView2 core,bool minimize){
+  testSuspend=true;
+  if(minimize)WindowState=WindowState.Minimized;else Hide();
+  try{
+   for(int i=0;i<30&&!core.IsSuspended;i++)await Task.Delay(100);
+   return new{suspended=core.IsSuspended,background=!webVisible,widget=widget?.IsVisible??false};
+  }finally{testSuspend=false;Open();}
+ }
  void Exit(){exiting=true;Close();}
  async Task Initialize(){try{
    Directory.CreateDirectory(Store.Root);var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Store.Root,"WebView"));await web.EnsureCoreWebView2Async(env);var core=web.CoreWebView2;
    core.Settings.AreDevToolsEnabled=false;core.Settings.AreDefaultContextMenusEnabled=false;core.Settings.IsStatusBarEnabled=false;core.Settings.IsPasswordAutosaveEnabled=false;core.Settings.IsGeneralAutofillEnabled=false;
    core.SetVirtualHostNameToFolderMapping("charker.local",Path.Combine(AppContext.BaseDirectory,"UI"),CoreWebView2HostResourceAccessKind.DenyCors);
    core.NavigationStarting+=(_,e)=>{if(!e.Uri.StartsWith("https://charker.local/",StringComparison.OrdinalIgnoreCase))e.Cancel=true;};core.NewWindowRequested+=(_,e)=>e.Handled=true;core.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
-   core.WebMessageReceived+=async(_,e)=>{if(!e.Source.StartsWith("https://charker.local/",StringComparison.OrdinalIgnoreCase))return;try{var msg=JsonNode.Parse(e.WebMessageAsJson)!.AsObject();string id=msg["id"]!.ToString();if(Program.UiTest&&msg["action"]?.ToString()=="__testStartup"){if((bool?)msg["args"]?["open"]==true)Open();if((bool?)msg["args"]?["restore"]==true){widget?.Hide();RestoreSession();}Post(new{type="response",id,ok=true,result=new{background=Program.BackgroundStart,visible=IsVisible,showInTaskbar=ShowInTaskbar,opacity=Opacity,tray=tray.Visible,widget=widget?.IsVisible??false}});return;}if(Program.UiTest&&msg["action"]?.ToString()=="__testWidget"){SyncWidget();if(widget!=null&&(bool?)msg["args"]?["tryClose"]==true)widget.Close();if(widget!=null&&msg["args"]?["left"] is JsonValue lx&&lx.TryGetValue<double>(out var px))widget.Left=px;if(widget!=null&&msg["args"]?["top"] is JsonValue ty&&ty.TryGetValue<double>(out var py))widget.Top=py;if((bool?)msg["args"]?["hideMain"]==true)Hide();if((bool?)msg["args"]?["showMain"]==true)Show();widget?.Refresh(msg["args"]?["at"] is JsonValue testClock ? DateTimeOffset.FromUnixTimeMilliseconds(testClock.GetValue<long>()) : null);if(widget!=null){widget.UpdateLayout();var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(widget.ActualWidth*2),(int)Math.Ceiling(widget.ActualHeight*2),192,192,System.Windows.Media.PixelFormats.Pbgra32);bitmap.Render(widget);var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));using var file=File.Create(Path.Combine(AppContext.BaseDirectory,msg["args"]?["at"]!=null?"widget-compact.png":"widget-preview.png"));encoder.Save(file);}Post(new{type="response",id,ok=true,result=new{details=widget?.Inspect(),mainVisible=IsVisible,models=controller.WidgetReadings().Select(d=>d.Model).ToArray(),visible=widget?.IsVisible??false,topmost=widget?.Topmost??false,left=widget?.Left,top=widget?.Top}});return;}if(Program.UiTest&&msg["action"]?.ToString()=="__testHold"){if((bool?)msg["args"]?["hold"]==true)timer.Stop();else timer.Start();Post(new{type="response",id,ok=true,result=true});return;}if(Program.UiTest&&msg["action"]?.ToString()=="__testPreview"){string model=msg["args"]?["model"]?.ToString()=="AD1204U"?"AD1204U":msg["args"]?["model"]?.ToString()=="A2345"?"A2345":"A2687";string view=msg["args"]?["view"]?.ToString()??"";string suffix=new[]{"front","right","oblique","ports","back","single-c2","single-a","idle"}.Contains(view)?"-"+view:"";using var image=File.Create(Path.Combine(AppContext.BaseDirectory,"ui-test-"+model+suffix+".png"));await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);Post(new{type="response",id,ok=true,result=true});return;}if(Program.UiTest&&msg["action"]?.ToString()=="__testResult"){File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"ui-test-results.json"),msg["args"]!.ToJsonString(new(){WriteIndented=true}));using var capture=File.Create(Path.Combine(AppContext.BaseDirectory,"ui-test-preview.png"));await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,capture);exitCode=(bool?)msg["args"]?["ok"]==true?0:1;_ = Dispatcher.BeginInvoke(Exit);return;}if(msg["action"]?.ToString()=="resetWidgetPosition"){if(widget!=null)widget.ResetPosition();else{controller.Prefs.DesktopWidgetLeft=null;controller.Prefs.DesktopWidgetTop=null;Store.Write("settings.json",controller.Prefs);}Post(new{type="response",id,ok=true,result=true});return;}var result=await controller.Handle(msg["action"]!.ToString(),msg["args"] as JsonObject??new JsonObject());Post(new{type="response",id,ok=true,result});}catch(Exception ex){string? id=null;try{id=JsonNode.Parse(e.WebMessageAsJson)?["id"]?.ToString();}catch{}Post(new{type="response",id,ok=false,error=ex is TimeoutException?"设备没有在规定时间内确认，请检查连接后重试。":ex.Message});}};
-   if(Program.UiTest)core.NavigationCompleted+=async(_,e)=>{if(e.IsSuccess){await Task.Delay(1500);string driver=Path.Combine(AppContext.BaseDirectory,"UI",Program.StartupTest?"startup-test-driver.js":"test-driver.js");if(File.Exists(driver))await core.ExecuteScriptAsync(File.ReadAllText(driver));}};
+   core.WebMessageReceived+=async(_,e)=>{if(!e.Source.StartsWith("https://charker.local/",StringComparison.OrdinalIgnoreCase))return;try{var msg=JsonNode.Parse(e.WebMessageAsJson)!.AsObject();string id=msg["id"]!.ToString();if(Program.UiTest&&msg["action"]?.ToString()=="__testWebSuspension"){var suspension=await TestWebSuspension(core,(bool?)msg["args"]?["minimize"]==true);Post(new{type="response",id,ok=true,result=suspension});return;}if(Program.UiTest&&msg["action"]?.ToString()=="__testStartup"){if((bool?)msg["args"]?["open"]==true)Open();if((bool?)msg["args"]?["restore"]==true){widget?.Hide();RestoreSession();}Post(new{type="response",id,ok=true,result=new{background=Program.BackgroundStart,visible=IsVisible,showInTaskbar=ShowInTaskbar,opacity=Opacity,tray=tray.Visible,widget=widget?.IsVisible??false}});return;}if(Program.UiTest&&msg["action"]?.ToString()=="__testWidget"){SyncWidget();if(widget!=null&&(bool?)msg["args"]?["tryClose"]==true)widget.Close();if(widget!=null&&msg["args"]?["left"] is JsonValue lx&&lx.TryGetValue<double>(out var px))widget.Left=px;if(widget!=null&&msg["args"]?["top"] is JsonValue ty&&ty.TryGetValue<double>(out var py))widget.Top=py;if((bool?)msg["args"]?["hideMain"]==true)Hide();if((bool?)msg["args"]?["showMain"]==true)Show();widget?.Refresh(msg["args"]?["at"] is JsonValue testClock ? DateTimeOffset.FromUnixTimeMilliseconds(testClock.GetValue<long>()) : null);if(widget!=null){widget.UpdateLayout();var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(widget.ActualWidth*2),(int)Math.Ceiling(widget.ActualHeight*2),192,192,System.Windows.Media.PixelFormats.Pbgra32);bitmap.Render(widget);var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));using var file=File.Create(Path.Combine(AppContext.BaseDirectory,msg["args"]?["at"]!=null?"widget-compact.png":"widget-preview.png"));encoder.Save(file);}Post(new{type="response",id,ok=true,result=new{details=widget?.Inspect(),mainVisible=IsVisible,models=controller.WidgetReadings().Select(d=>d.Model).ToArray(),visible=widget?.IsVisible??false,topmost=widget?.Topmost??false,left=widget?.Left,top=widget?.Top}});return;}if(Program.UiTest&&msg["action"]?.ToString()=="__testHold"){if((bool?)msg["args"]?["hold"]==true)timer.Stop();else timer.Start();Post(new{type="response",id,ok=true,result=true});return;}if(Program.UiTest&&msg["action"]?.ToString()=="__testPreview"){string model=msg["args"]?["model"]?.ToString()=="AD1204U"?"AD1204U":msg["args"]?["model"]?.ToString()=="A2345"?"A2345":"A2687";string view=msg["args"]?["view"]?.ToString()??"";string suffix=new[]{"front","right","oblique","ports","back","single-c2","single-a","idle"}.Contains(view)?"-"+view:"";using var image=File.Create(Path.Combine(AppContext.BaseDirectory,"ui-test-"+model+suffix+".png"));await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,image);Post(new{type="response",id,ok=true,result=true});return;}if(Program.UiTest&&msg["action"]?.ToString()=="__testResult"){File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"ui-test-results.json"),msg["args"]!.ToJsonString(new(){WriteIndented=true}));using var capture=File.Create(Path.Combine(AppContext.BaseDirectory,"ui-test-preview.png"));await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,capture);exitCode=(bool?)msg["args"]?["ok"]==true?0:1;_ = Dispatcher.BeginInvoke(Exit);return;}if(msg["action"]?.ToString()=="resetWidgetPosition"){if(widget!=null)widget.ResetPosition();else{controller.Prefs.DesktopWidgetLeft=null;controller.Prefs.DesktopWidgetTop=null;Store.Write("settings.json",controller.Prefs);}Post(new{type="response",id,ok=true,result=true});return;}var result=await controller.Handle(msg["action"]!.ToString(),msg["args"] as JsonObject??new JsonObject());Post(new{type="response",id,ok=true,result});}catch(Exception ex){string? id=null;try{id=JsonNode.Parse(e.WebMessageAsJson)?["id"]?.ToString();}catch{}Post(new{type="response",id,ok=false,error=ex is TimeoutException?"设备没有在规定时间内确认，请检查连接后重试。":ex.Message});}};
+   core.NavigationCompleted+=async(_,e)=>{
+    if(!e.IsSuccess||exiting)return;
+    webReady=true;UpdateWebVisibility();
+    if(Program.UiTest){
+     await Task.Delay(1500);
+     string driver=Path.Combine(AppContext.BaseDirectory,"UI",Program.StartupTest?"startup-test-driver.js":"test-driver.js");
+     if(!exiting&&File.Exists(driver))await core.ExecuteScriptAsync(File.ReadAllText(driver));
+    }
+   };
    core.Navigate("https://charker.local/index.html");timer.Start();updates.Start();if(!Program.UiTest)_=controller.ConnectSavedAtStartup();
   }catch(WebView2RuntimeNotFoundException){Content=new TextBlock{Text="缺少 Microsoft Edge WebView2 运行时。\n请先运行同文件夹中的 WebView2 安装程序，然后重新打开 ANKER。",Margin=new Thickness(40),FontSize=20,TextWrapping=TextWrapping.Wrap};}catch(Exception e){Content=new TextBlock{Text="ANKER 启动失败：\n"+e.Message,Margin=new Thickness(40),FontSize=18,TextWrapping=TextWrapping.Wrap};}}
  void Post(object o){if(web.CoreWebView2!=null)web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(o,Store.Json));}
@@ -106,7 +154,8 @@ public sealed class Controller : IDisposable {
   }catch(Exception e){if(!disposed&&cloudReconnect.IsCurrent(attempt)){cloud.State.Status=attempt.Number==CloudReconnect.MaximumAttempts?"限时自动重连仍未成功，请手动连接":$"重连 {attempt.Number}/{CloudReconnect.MaximumAttempts} 未成功，等待下一次";AddLog(attempt.Number==CloudReconnect.MaximumAttempts?"250W 限时自动重连已结束，不再自动尝试，请手动连接。":$"250W 第 {attempt.Number}/{CloudReconnect.MaximumAttempts} 次重连未成功："+(e is OperationCanceledException?"本次 2 秒超时":e.Message));}}
   finally{if(ReferenceEquals(cloudAttempt,timeout))cloudAttempt=null;cloudReconnect.Finished(attempt);}
  }
- public void PublishPending(){if(!disposed&&cloudReconnect.Expire(reconnectNow())){cloud.State.Status="自动重连窗口已结束，请手动连接";Changed();}if(!disposed&&cloudReconnect.Take(reconnectNow()) is {} retry)cloudRetryTask=RetryCloud(retry);if(pendingState.Take())Notify?.Invoke(new{type="state",data=Snapshot()});}
+ public void RequestUiSnapshot()=>pendingState.Set();
+ public void PublishPending(bool publishUi=true){if(!disposed&&cloudReconnect.Expire(reconnectNow())){cloud.State.Status="自动重连窗口已结束，请手动连接";Changed();}if(!disposed&&cloudReconnect.Take(reconnectNow()) is {} retry)cloudRetryTask=RetryCloud(retry);if(publishUi&&pendingState.Take())Notify?.Invoke(new{type="state",data=Snapshot()});}
  JsonNode? Frozen(DeviceState state){lock(state.Sync){var json=JsonSerializer.SerializeToNode(state,Store.Json);var points=chartHistory.Read(state);var latest=points.LastOrDefault();json!["confirmedPorts"]=JsonSerializer.SerializeToNode(state.Ports.Select((p,i)=>state.Connected&&!state.Stale&&p.On!=false&&p.Power>PowerCurve.Minimum&&latest is {} point&&point.At==state.Updated?.ToUnixTimeMilliseconds()&&point.PlotValues?[i]>PowerCurve.Minimum).ToArray());var saved=Prefs.Devices.LastOrDefault(d=>DeviceRegistry.Same(d,DeviceRegistry.FromState(state)));if(saved?.Alias is {Length:>0} alias){json["name"]=alias;json["alias"]=alias;}return json;}}
  object[] Logs(){lock(log)return log.ToArray();}
  object Snapshot(){var points=chartHistory.Read(Current);return new{device=Frozen(Current),devices=new[]{Frozen(ble.State),Frozen(cloud.State),Frozen(cuktech.State)},chartSeries=points,chartCeiling=ChartCeiling(points),prefs=Prefs,candidates=ble.Candidates,cuktechCandidates=cuktech.Candidates,account=api.Auth is {} a?new{a.UserId,a.Nickname,a.Country}:null,logs=Logs(),matter=matter.Status};}
@@ -162,7 +211,7 @@ public sealed class Controller : IDisposable {
   case "matterStart":await matter.Start(Current.Model,Store.Root);matter.Update(Current,Prefs.AllowPortControl);return matter.Status;
   case "matterStop":matter.Dispose();Changed();return true;
   case "openData":Process.Start(new ProcessStartInfo("explorer.exe",Store.Root){UseShellExecute=true});return true;
-  case "about":return new{version="0.5.1-win.31",upstream="https://github.com/qzz0518/Charker",note="Windows 移植版；BLE / 云端 / Matter 尚需实际设备联调。"};
+  case "about":return new{version="0.5.1-win.32",upstream="https://github.com/qzz0518/Charker",note="Windows 移植版；BLE / 云端 / Matter 尚需实际设备联调。"};
   default:throw new ArgumentException("未知操作");
  }}
  static string S(JsonObject a,string key)=>a[key]?.ToString()??"";

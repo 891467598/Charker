@@ -11,10 +11,10 @@
 [Setup]
 AppId={{96F34F43-297D-4948-B2C2-AAD889371017}
 AppName=ANKER
-AppVersion=0.5.1-win.31
-AppVerName=ANKER 0.5.1-win.31
+AppVersion=0.5.1-win.32
+AppVerName=ANKER 0.5.1-win.32
 AppPublisher=ANKER Windows community port
-VersionInfoVersion=0.5.1.31
+VersionInfoVersion=0.5.1.32
 DefaultDirName={localappdata}\Programs\ANKER
 DefaultGroupName=ANKER
 DisableProgramGroupPage=yes
@@ -28,7 +28,7 @@ RestartApplications=no
 SetupIconFile=..\UI\assets\AppIcon.ico
 UninstallDisplayIcon={app}\ANKER.exe
 OutputDir={#OutputDir}
-OutputBaseFilename=ANKER-0.5.1-win.31-Setup-x64
+OutputBaseFilename=ANKER-0.5.1-win.32-Setup-x64
 Compression=lzma2/normal
 SolidCompression=yes
 DiskSpanning=no

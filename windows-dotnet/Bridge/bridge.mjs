@@ -28,7 +28,7 @@ try{
    async toggle(){await control(index,!this.state.onOff);this.state.onOff=!this.state.onOff;}
   }
   let name=(model==='AD1204U'?'CUKTECH ':'ANKER ')+model+' '+(i<0?'Total':model==='AD1204U'&&i===3?'A':i<4?'C'+(i+1):'A'+(i-3));
-  const node=await ServerNode.create({id:'charker-'+model+'-'+(i+1),network:{port:5540+i+1},productDescription:{name},basicInformation:{vendorName:'ANKER',productName:name,nodeLabel:name,serialNumber:'ANKERWin-'+model+'-'+(i+1),softwareVersion:50131,softwareVersionString:'0.5.1-win.31'}});nodes.push(node);
+  const node=await ServerNode.create({id:'charker-'+model+'-'+(i+1),network:{port:5540+i+1},productDescription:{name},basicInformation:{vendorName:'ANKER',productName:name,nodeLabel:name,serialNumber:'ANKERWin-'+model+'-'+(i+1),softwareVersion:50132,softwareVersionString:'0.5.1-win.32'}});nodes.push(node);
   const endpoint=await node.add(OnOffPlugInUnitDevice.with(ChargerOnOff,power,energy,topology),{id:'meter',descriptor:{deviceTypeList:[{deviceType:0x10a,revision:3},{deviceType:0x510,revision:1}]},onOff:{onOff:true},electricalPowerMeasurement:{powerMode:2,numberOfMeasurementTypes:3,accuracy:[acc(1,60000),acc(2,10000),acc(5,300000)],voltage:0,activeCurrent:0,activePower:0},electricalEnergyMeasurement:{accuracy:acc(14,1e15),cumulativeEnergyImported:{energy:0}}});endpoints.push(endpoint);energies.push(saved[i+1]||0);
   await node.start();const codes=node.state.commissioning.pairingCodes;pairings.push({name,code:codes.manualPairingCode,qrImage:await QRCode.toDataURL(codes.qrPairingCode,{width:220,margin:2})});
  }

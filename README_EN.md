@@ -2,7 +2,7 @@
 
 A community Windows companion for Anker Prime 160W (A2687, Bluetooth), 250W (A2345, cloud), and CUKTECH 10 Ultra (AD1204U, Bluetooth). This fork maintains the **C#/.NET 8 + WPF + WebView2 implementation** in [`windows-dotnet/`](windows-dotnet/README.md), based on [qzz0518/Charker v0.5.1](https://github.com/qzz0518/Charker/tree/v0.5.1). It is not affiliated with or endorsed by Anker.
 
-[中文](README.md) · [Windows downloads](https://github.com/891467598/Charker/releases/tag/windows-v0.5.1-win.31) · [Build status](https://github.com/891467598/Charker/actions/workflows/windows-dotnet.yml)
+[中文](README.md) · [Windows downloads](https://github.com/891467598/Charker/releases/tag/windows-v0.5.1-win.32) · [Build status](https://github.com/891467598/Charker/actions/workflows/windows-dotnet.yml)
 
 ## Install
 

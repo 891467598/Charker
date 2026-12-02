@@ -6,10 +6,24 @@ function call(action,args={}){return new Promise((resolve,reject)=>{let id=Strin
 async function run(action,args={},quiet=false){$('busy').classList.remove('hidden');try{const r=await call(action,args);if(!quiet)toast(tr('操作完成','Done'));return r;}catch(e){toast(e.message,true);throw e;}finally{$('busy').classList.add('hidden');}}
 function toast(s,error=false){clearTimeout(toastTimer);$('toast').textContent=s;$('toast').className='show'+(error?' error':'');toastTimer=setTimeout(()=>$('toast').className='',error?10000:3500);}
 window.addEventListener('unhandledrejection',e=>e.preventDefault());
-window.chrome.webview.addEventListener('message',e=>{const m=e.data;if(m.type==='response'){const p=pending.get(m.id);if(p){clearTimeout(p.timeout);pending.delete(m.id);m.ok?p.resolve(m.result):p.reject(Error(m.error));}}else if(m.type==='state'){nextSnapshot=m.data;if(!renderFrame)renderFrame=requestAnimationFrame(()=>{renderFrame=0;const latest=nextSnapshot;nextSnapshot=null;if(latest)render(latest);});}else if(m.type==='matter')renderMatter(m.data);else if(m.type==='progress')toast(tr('图片上传进度：','Image upload: ')+m.value+'%');});
+window.ankerHostVisible=false;
+function uiVisible(){return window.ankerHostVisible&&!document.hidden;}
+function syncRenderVisibility(){
+ if(!uiVisible()){
+  cancelAnimationFrame(renderFrame);renderFrame=0;
+  cancelAnimationFrame(motionFrame);motionFrame=0;
+  numberTweens.clear();
+ }else{
+  const latest=nextSnapshot??snapshot;nextSnapshot=null;
+  if(latest)render(latest);
+ }
+ window.dispatchEvent(new Event('charger-visibility'));
+}
+document.addEventListener('visibilitychange',syncRenderVisibility);
+window.chrome.webview.addEventListener('message',e=>{const m=e.data;if(m.type==='response'){const p=pending.get(m.id);if(p){clearTimeout(p.timeout);pending.delete(m.id);m.ok?p.resolve(m.result):p.reject(Error(m.error));}}else if(m.type==='visibility'){window.ankerHostVisible=m.visible;syncRenderVisibility();}else if(m.type==='state'){nextSnapshot=m.data;if(uiVisible()&&!renderFrame)renderFrame=requestAnimationFrame(()=>{renderFrame=0;const latest=nextSnapshot;nextSnapshot=null;if(latest)render(latest);});}else if(m.type==='matter')renderMatter(m.data);else if(m.type==='progress')toast(tr('图片上传进度：','Image upload: ')+m.value+'%');});
 const powerRefresh=new PowerRefreshGate();
 // Keep the chosen display cadence from drifting with BLE/MQTT arrival jitter.
-setInterval(()=>{const seconds=snapshot?.prefs.powerRefreshSeconds;if(seconds>0&&performance.now()-powerRefresh.at>=seconds*1000)render(snapshot);},100);
+setInterval(()=>{const seconds=snapshot?.prefs.powerRefreshSeconds;if(uiVisible()&&seconds>0&&performance.now()-powerRefresh.at>=seconds*1000)render(snapshot);},100);
 const numberTweens=new Map();let motionFrame=0,lastChartFrame=0;
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
 function setText(id,text){const e=$(id);if(e&&e.textContent!==String(text))e.textContent=text;}
@@ -21,15 +35,15 @@ function numberValue(id,value,precision,suffix=''){
  if(!Number.isFinite(shown)||reducedMotion.matches||!e.offsetParent){numberTweens.delete(id);setText(id,value.toFixed(precision)+suffix);return;}
  numberTweens.set(id,{from:shown,current:shown,target:value,precision,suffix,start:performance.now()});ensureMotion();
 }
-function ensureMotion(){if(!motionFrame)motionFrame=requestAnimationFrame(animateFrame);}
-function animateFrame(now){motionFrame=0;let moving=false;for(const[id,n]of numberTweens){const t=Math.min(1,(now-n.start)/180),ease=1-Math.pow(1-t,3);n.current=n.from+(n.target-n.from)*ease;setText(id,n.current.toFixed(n.precision)+n.suffix);if(t<1)moving=true;}
+function ensureMotion(){if(uiVisible()&&!motionFrame)motionFrame=requestAnimationFrame(animateFrame);}
+function animateFrame(now){motionFrame=0;if(!uiVisible())return;let moving=false;for(const[id,n]of numberTweens){const t=Math.min(1,(now-n.start)/180),ease=1-Math.pow(1-t,3);n.current=n.from+(n.target-n.from)*ease;setText(id,n.current.toFixed(n.precision)+n.suffix);if(t<1)moving=true;}
  const liveChart=page==='overview'&&snapshot?.device.connected&&!snapshot.device.stale&&!document.hidden;
  if(liveChart&&now-lastChartFrame>=33){drawChart();lastChartFrame=now;}if(moving||liveChart)ensureMotion();
 }
 function translate(){document.querySelectorAll('[data-zh]').forEach(e=>e.textContent=e.dataset[lang]??e.dataset.zh);$('pageTitle').textContent=document.querySelector(`[data-page="${page}"] span`).textContent;}
-function goto(name){page=name;document.querySelectorAll('.page').forEach(e=>e.classList.toggle('active',e.id===name));document.querySelectorAll('[data-page]').forEach(e=>e.classList.toggle('selected',e.dataset.page===name));translate();if(name==='energy')loadEnergy();if(name==='controls')renderControls(true);if(name==='overview'){drawChart();ensureMotion();}}
+function goto(name){page=name;document.querySelectorAll('.page').forEach(e=>e.classList.toggle('active',e.id===name));document.querySelectorAll('[data-page]').forEach(e=>e.classList.toggle('selected',e.dataset.page===name));translate();if(name==='energy')loadEnergy();if(name==='controls')renderControls(true);if(name==='overview'){drawChart();ensureMotion();}window.dispatchEvent(new Event('charger-visibility'));}
 document.querySelectorAll('[data-page]').forEach(e=>e.onclick=()=>goto(e.dataset.page));document.querySelectorAll('[data-model]').forEach(e=>e.onclick=async()=>{await run('select',{model:e.dataset.model},true);});
-function render(s){snapshot=s;for(const key of ['startWithWindows','desktopWidgetEnabled','desktopWidgetLocked','desktopWidgetTopmost'])$(key).checked=!!s.prefs[key];let d=s.device;lang=s.prefs.language;if(translatedLang!==lang){translate();translatedLang=lang;}document.querySelectorAll('[data-model]').forEach(e=>e.classList.toggle('selected',e.dataset.model===d.model));s.devices.forEach(x=>$(x.model==='AD1204U'?'dotCuktech':x.model==='A2687'?'dot160':'dot250').classList.toggle('online',x.connected));
+function render(s){snapshot=s;if(!uiVisible())return;for(const key of ['startWithWindows','desktopWidgetEnabled','desktopWidgetLocked','desktopWidgetTopmost'])$(key).checked=!!s.prefs[key];let d=s.device;lang=s.prefs.language;if(translatedLang!==lang){translate();translatedLang=lang;}document.querySelectorAll('[data-model]').forEach(e=>e.classList.toggle('selected',e.dataset.model===d.model));s.devices.forEach(x=>$(x.model==='AD1204U'?'dotCuktech':x.model==='A2687'?'dot160':'dot250').classList.toggle('online',x.connected));
  const fresh=d.connected&&!d.stale,status=d.demo?tr('模拟设备','Simulation'):d.status;$('status').classList.toggle('live',fresh);if($('status').dataset.text!==status){$('status').dataset.text=status;$('status').replaceChildren(document.createElement('i'),document.createTextNode(status));}
  let key=d.model+':'+d.id+':'+d.demo;if(key!==seriesKey){seriesKey=key;numberTweens.clear();setText('totalPower','—');window.dispatchEvent(new CustomEvent('charger-model',{detail:d.model}));}
  const displayed=powerRefresh.read(d,s.prefs.powerRefreshSeconds);$('demoBanner').classList.toggle('hidden',!d.demo);numberValue('totalPower',displayed.total,1);setText('modelBadge',(d.model==='AD1204U'?120:d.model==='A2687'?160:250)+' W MAX');setText('deviceName',d.name);setText('firmware',d.firmware||'—');setText('activePorts',`${d.ports.filter(p=>p.on!==false&&p.power>.1).length} / ${d.ports.length} `+tr('个端口供电','ports active'));setText('updated',displayed.updated?new Date(displayed.updated).toLocaleTimeString():tr('等待设备数据','Waiting for telemetry'));$('connectHint').classList.toggle('hidden',fresh);
@@ -41,6 +55,7 @@ function render(s){snapshot=s;for(const key of ['startWithWindows','desktopWidge
 function renderPorts(d,fresh,displayed){const key=d.model;let container=$('ports');if(container.dataset.model!==key){container.dataset.model=key;container.innerHTML=d.ports.map((p,i)=>`<div class="card port"><div class="port-top"><span class="port-name"><i class="socket ${p.name.startsWith('A')?'usb-a':'usb-c'}" title="${p.name.startsWith('A')?'USB-A':'USB-C'}"></i>${esc(p.name)}</span><button class="toggle" id="toggle${i}" aria-label="${esc(p.name)} power"></button></div><div class="port-power"><span id="pw${i}">—</span><em>W</em></div><div class="port-values"><span id="pv${i}">— V</span><span id="pa${i}">— A</span></div><div class="port-tag" id="pt${i}"></div><div class="port-controls"><span id="timer${i}" class="subtle"></span><button id="setTimer${i}">${tr('倒计时','Timer')} →</button></div></div>`).join('');d.ports.forEach((p,i)=>{$('toggle'+i).onclick=()=>run('port',{port:i,on:snapshot.device.ports[i].on!==true});$('setTimer'+i).onclick=()=>{goto('controls');$('timerPort').value=i;};});}
  d.ports.forEach((p,i)=>{const reading=displayed.ports[i],off=p.on===false;numberValue('pw'+i,fresh?(off?0:reading.power):null,1);numberValue('pv'+i,fresh?(off?0:reading.voltage):null,2,' V');numberValue('pa'+i,fresh?(off?0:reading.current):null,3,' A');$('toggle'+i).classList.toggle('on',p.on===true);$('toggle'+i).disabled=!d.connected||!snapshot.prefs.allowPortControl;setText('pt'+i,[p.protocol,p.cable,p.usb].filter(Boolean).join(' · ')||tr('等待端口信息','Waiting for port details'));setText('timer'+i,p.countdown?Math.ceil(p.countdown/60)+tr(' 分钟后关闭',' min remaining'):p.on===false?tr('已关闭','Off'):tr('输出端口','Output'));});}
 function drawChart(){
+ if(!uiVisible())return;
  const host=$('portCharts');if(!host?.offsetWidth||!snapshot)return;const ports=snapshot.device.ports;
  const c=$('powerChart'),rect=c.getBoundingClientRect(),dpi=devicePixelRatio||1;if(c.width!==Math.round(rect.width*dpi)||c.height!==Math.round(rect.height*dpi)){c.width=Math.round(rect.width*dpi);c.height=Math.round(rect.height*dpi);}
  const x=c.getContext('2d');x.setTransform(dpi,0,0,dpi,0,0);x.clearRect(0,0,rect.width,rect.height);
